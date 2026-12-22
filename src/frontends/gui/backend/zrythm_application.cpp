@@ -712,6 +712,13 @@ ZrythmApplication::setup_device_manager ()
     [filepath] (const juce::XmlElement &el) {
       const auto str = utils::Utf8String::from_juce_string (el.toString ());
       z_debug ("Audio/MIDI device setup:\n{}", str);
+      const auto parent_dir = filepath.getParentDirectory ();
+      if (!parent_dir.createDirectory ())
+        {
+          z_warning (
+            "Failed to create directory for device setup file: {}", parent_dir);
+          return;
+        }
       if (el.writeTo (filepath))
         {
           z_info ("Saved audio/MIDI device setup to: {}", filepath);
@@ -735,7 +742,9 @@ ZrythmApplication::setup_device_manager ()
 
   try
     {
-      impl_->device_manager_->initialize (2, 2, true);
+      impl_->device_manager_->initialize (
+        backend::DeviceManager::max_audio_channels,
+        backend::DeviceManager::max_audio_channels, true);
       if (impl_->device_manager_->availableAudioInputs ().isEmpty ())
         {
           // Posting before the UI exists is safe: the notification area

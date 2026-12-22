@@ -85,6 +85,11 @@ public:
   using XmlStateSetter = std::function<void (const juce::XmlElement &)>;
 
   /**
+   * @brief Maximum hardware input or output channel count.
+   */
+  static constexpr int max_audio_channels = 256;
+
+  /**
    * @brief Where the manager takes its audio and MIDI devices from.
    */
   enum class DeviceMode
@@ -223,9 +228,11 @@ private:
   };
 
 private:
-  XmlStateGetter                        state_getter_;
-  XmlStateSetter                        state_setter_;
-  DeviceMode                            device_mode_;
+  XmlStateGetter state_getter_;
+  XmlStateSetter state_setter_;
+  DeviceMode     device_mode_;
+  int            max_input_channels_{ max_audio_channels };
+  int            max_output_channels_{ max_audio_channels };
   std::unique_ptr<DeviceSelectorWindow> device_selector_window_;
   DeviceChangeListener                  device_change_listener_{ *this };
   std::unique_ptr<MidiImpl>             midi_impl_;

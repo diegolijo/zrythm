@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: © 2026 Alexandros Theodotou <alex@zrythm.org>
 // SPDX-License-Identifier: LicenseRef-ZrythmLicense
 
-#include <array>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -82,14 +81,16 @@ public:
 
   ~FakeAudioIODevice () override;
 
+  void set_num_channels (int num_channels);
+
   juce::StringArray getOutputChannelNames () override
   {
-    return { "Out 1", "Out 2" };
+    return channel_names ("Out ");
   }
 
   juce::StringArray getInputChannelNames () override
   {
-    return { "In 1", "In 2" };
+    return channel_names ("In ");
   }
 
   juce::Array<double> getAvailableSampleRates () override
@@ -153,16 +154,23 @@ public:
   void run_cycle ()
   {
     assert (callback_ != nullptr);
-    std::array<const float *, fake_num_channels> input_pointers{
-      input_channels_[0].data (), input_channels_[1].data ()
-    };
-    std::array<float *, fake_num_channels> output_pointers{
-      output_channels_[0].data (), output_channels_[1].data ()
-    };
+    std::vector<const float *> input_pointers;
+    std::vector<float *>       output_pointers;
+    input_pointers.reserve (input_channels_.size ());
+    output_pointers.reserve (output_channels_.size ());
+    for (auto &channel : input_channels_)
+      {
+        input_pointers.push_back (channel.data ());
+      }
+    for (auto &channel : output_channels_)
+      {
+        output_pointers.push_back (channel.data ());
+      }
     const juce::AudioIODeviceCallbackContext context;
     callback_->audioDeviceIOCallbackWithContext (
-      input_pointers.data (), fake_num_channels, output_pointers.data (),
-      fake_num_channels, buffer_size_, context);
+      input_pointers.data (), static_cast<int> (input_pointers.size ()),
+      output_pointers.data (), static_cast<int> (output_pointers.size ()),
+      buffer_size_, context);
   }
 
   const std::vector<std::vector<float>> &output_channels () const
@@ -181,12 +189,23 @@ public:
   }
 
 private:
+  juce::StringArray channel_names (const juce::String &prefix) const
+  {
+    juce::StringArray names;
+    for (int i = 1; i <= num_channels_; ++i)
+      {
+        names.add (prefix + juce::String (i));
+      }
+    return names;
+  }
+
   FakeAudioIODeviceType          &owner_;
   juce::AudioIODeviceCallback *   callback_ = nullptr;
   juce::BigInteger                active_inputs_;
   juce::BigInteger                active_outputs_;
   double                          sample_rate_ = fake_sample_rate;
   int                             buffer_size_ = fake_block_size;
+  int                             num_channels_ = fake_num_channels;
   bool                            open_ = false;
   bool                            playing_ = false;
   std::vector<std::vector<float>> input_channels_;
@@ -210,6 +229,9 @@ public:
     /** Opens requesting input channels fail, like an ALSA device on a
      * machine with no capture devices. */
     bool no_capture = false;
+
+    /** Number of input and output channels the device reports. */
+    int num_channels = fake_num_channels;
   };
 
   FakeAudioIODeviceType () : AudioIODeviceType ("Fake") { }
@@ -244,6 +266,7 @@ public:
     if (name.isEmpty () || spec_for (name) == nullptr)
       return nullptr;
     auto * device = new FakeAudioIODevice (name, *this);
+    device->set_num_channels (spec_for (name)->num_channels);
     last_created_device = device;
     return device;
   }
@@ -281,6 +304,12 @@ FakeAudioIODevice::FakeAudioIODevice (
 {
 }
 
+void
+FakeAudioIODevice::set_num_channels (int num_channels)
+{
+  num_channels_ = num_channels;
+}
+
 juce::String
 FakeAudioIODevice::open (
   const juce::BigInteger &inputs,
@@ -302,13 +331,23 @@ FakeAudioIODevice::open (
     }
   active_inputs_ = inputs;
   active_outputs_ = outputs;
+  const auto clear_unavailable_channels = [this] (juce::BigInteger &channels) {
+    const int highest_bit = channels.getHighestBit ();
+    if (highest_bit >= num_channels_)
+      {
+        channels.setRange (
+          num_channels_, highest_bit - num_channels_ + 1, false);
+      }
+  };
+  clear_unavailable_channels (active_inputs_);
+  clear_unavailable_channels (active_outputs_);
   sample_rate_ = sample_rate;
   buffer_size_ = buffer_size_samples;
   input_channels_.assign (
-    inputs.countNumberOfSetBits (),
+    active_inputs_.countNumberOfSetBits (),
     std::vector<float> (buffer_size_samples, 0.f));
   output_channels_.assign (
-    outputs.countNumberOfSetBits (),
+    active_outputs_.countNumberOfSetBits (),
     std::vector<float> (buffer_size_samples, 0.f));
   open_ = true;
   return {};
@@ -554,6 +593,40 @@ TEST_F (DeviceManagerTest, DeviceSelectionIsUnavailableWithoutDevices)
   TestDeviceManager deviceless_manager (
     nullptr, DeviceManager::DeviceMode::None);
   EXPECT_FALSE (deviceless_manager.deviceSelectionAvailable ());
+}
+
+// initialize() with max_audio_channels opens every channel of a 4-channel
+// device, and availableAudioInputs() lists both stereo pairs
+TEST_F (DeviceManagerTest, InitializeActivatesAllChannelsOnAFourChannelDevice)
+{
+  auto manager = std::make_unique<TestDeviceManager> ();
+  manager->device_specs = {
+    FakeAudioIODeviceType::DeviceSpec{
+                                      .name = juce::String ("Four Channel Device"), .num_channels = 4 },
+  };
+
+  EXPECT_NO_THROW (manager->initialize (
+    DeviceManager::max_audio_channels, DeviceManager::max_audio_channels, true));
+
+  auto * device = manager->fake_device_type_->last_created_device;
+  ASSERT_NE (device, nullptr);
+  EXPECT_TRUE (device->isPlaying ());
+  EXPECT_EQ (device->getActiveInputChannels ().countNumberOfSetBits (), 4);
+  EXPECT_EQ (device->getActiveOutputChannels ().countNumberOfSetBits (), 4);
+
+  const auto inputs = manager->availableAudioInputs ();
+  ASSERT_EQ (inputs.size (), 6);
+  EXPECT_EQ (inputs[0].firstChannel, 0);
+  EXPECT_TRUE (inputs[0].stereo);
+  EXPECT_EQ (inputs[1].firstChannel, 2);
+  EXPECT_TRUE (inputs[1].stereo);
+  for (int i = 0; i < 4; ++i)
+    {
+      EXPECT_EQ (inputs[2 + i].firstChannel, i);
+      EXPECT_FALSE (inputs[2 + i].stereo);
+    }
+
+  manager.reset ();
 }
 
 // The device selector is the way to pick another device when none could

@@ -131,6 +131,8 @@ DeviceManager::initialize (
   bool fallback_to_default)
 {
   assert (device_mode_ == DeviceMode::Hardware);
+  max_input_channels_ = max_input_channels;
+  max_output_channels_ = max_output_channels;
   auto error = initialise (
     max_input_channels, max_output_channels, state_getter_ ().get (),
     fallback_to_default);
@@ -399,7 +401,8 @@ DeviceManager::DeviceSelectorWindow::DeviceSelectorWindow (
       dev_manager_ (dev_manager)
 {
   auto * component = new juce::AudioDeviceSelectorComponent (
-    dev_manager, 0, 2, 0, 2, true, true, true, true);
+    dev_manager, 0, dev_manager.max_input_channels_, 0,
+    dev_manager.max_output_channels_, true, true, true, true);
   setContentOwned (component, true);
   setUsingNativeTitleBar (true);
   // for some reason width is 0 otherwise
