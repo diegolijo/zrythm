@@ -331,13 +331,23 @@ FakeAudioIODevice::open (
     }
   active_inputs_ = inputs;
   active_outputs_ = outputs;
+  const auto clear_unavailable_channels = [this] (juce::BigInteger &channels) {
+    const int highest_bit = channels.getHighestBit ();
+    if (highest_bit >= num_channels_)
+      {
+        channels.setRange (
+          num_channels_, highest_bit - num_channels_ + 1, false);
+      }
+  };
+  clear_unavailable_channels (active_inputs_);
+  clear_unavailable_channels (active_outputs_);
   sample_rate_ = sample_rate;
   buffer_size_ = buffer_size_samples;
   input_channels_.assign (
-    inputs.countNumberOfSetBits (),
+    active_inputs_.countNumberOfSetBits (),
     std::vector<float> (buffer_size_samples, 0.f));
   output_channels_.assign (
-    outputs.countNumberOfSetBits (),
+    active_outputs_.countNumberOfSetBits (),
     std::vector<float> (buffer_size_samples, 0.f));
   open_ = true;
   return {};
