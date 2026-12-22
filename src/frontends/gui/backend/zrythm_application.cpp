@@ -742,7 +742,9 @@ ZrythmApplication::setup_device_manager ()
 
   try
     {
-      impl_->device_manager_->initialize (2, 2, true);
+      impl_->device_manager_->initialize (
+        backend::DeviceManager::max_audio_channels,
+        backend::DeviceManager::max_audio_channels, true);
       if (impl_->device_manager_->availableAudioInputs ().isEmpty ())
         {
           // Posting before the UI exists is safe: the notification area
